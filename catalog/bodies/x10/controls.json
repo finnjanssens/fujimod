@@ -31,6 +31,16 @@
     ]
   },
   "boot": {
+    "sd": {
+      "hold": [
+        {
+          "id": "shutter_button"
+        },
+        {
+          "id": "fn_button"
+        }
+      ]
+    },
     "firmware_update": {
       "hold": [
         {
