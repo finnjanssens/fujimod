@@ -30,6 +30,25 @@
       102
     ]
   },
+  "boot": {
+    "sd": {
+      "hold": [
+        {
+          "id": "shutter_button"
+        },
+        {
+          "id": "fn_button"
+        }
+      ]
+    },
+    "firmware_update": {
+      "hold": [
+        {
+          "id": "disp_back_button"
+        }
+      ]
+    }
+  },
   "controls": {
     "ae_button": {
       "name": "AE (autoexposure) button",
@@ -390,10 +409,34 @@
       "short_name": "SELECTOR",
       "assignable": false,
       "pushable": true,
+      "positions": [
+        {
+          "id": "up",
+          "label": "up"
+        },
+        {
+          "id": "down",
+          "label": "down"
+        },
+        {
+          "id": "left",
+          "label": "left"
+        },
+        {
+          "id": "right",
+          "label": "right"
+        }
+      ],
       "default_function": "Move the cursor; up is DRIVE/delete, left is macro, right is flash, down is self-timer, and the center is MENU/OK.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "pad",
+        "directions": {
+          "up": null,
+          "down": null,
+          "left": null,
+          "right": null
+        }
       }
     },
     "shutter_button": {
