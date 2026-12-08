@@ -47,6 +47,18 @@
           "id": "disp_back_button"
         }
       ]
+    },
+    "service": {
+      "usb": true,
+      "hold": [
+        {
+          "id": "shutter_button",
+          "stage": "full"
+        },
+        {
+          "id": "selector_button.up"
+        }
+      ]
     }
   },
   "controls": {
