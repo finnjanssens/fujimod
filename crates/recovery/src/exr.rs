@@ -53,6 +53,16 @@ pub fn stage(api: &Exr, ram: &[u8]) -> Result<Vec<u8>> {
         SIZE_CHECK_BRANCH,
         SIZE_CHECK_AT_LEAST,
     )?;
+    // The loader reads in 32 KiB chunks and stops unless the ROM's reply
+    // carries exactly that many bytes. A ROM that delivers less per read
+    // leaves the loader waiting for a count that never comes.
+    require(
+        image::word(&bytes, CHUNK_COMPARE)? == CHUNK_COMPARE_32K
+            && image::word(&bytes, CHUNK_LIMIT)? == CHUNK_LIMIT_32K,
+        "EXR loader chunk size differs",
+    )?;
+    image::put(&mut bytes, CHUNK_COMPARE, CHUNK_COMPARE_16K)?;
+    image::put(&mut bytes, CHUNK_LIMIT, CHUNK_LIMIT_16K)?;
     require(
         bytes.len() < 0x10000,
         "EXR first read truncates sizes above 65535",
@@ -67,6 +77,17 @@ const SIZE_CHECK_BRANCH: usize = 0x84;
 const SIZE_CHECK_EQUAL: u32 = 0x0a00_0021;
 /// `bhs`: the file size may be greater, which the card's namespace needs.
 const SIZE_CHECK_AT_LEAST: u32 = 0x1a00_0021;
+
+/// The loader's chunk size, in the first stage: a compare against the
+/// remaining length and the load that caps it.
+const CHUNK_COMPARE: usize = 0xa4;
+const CHUNK_LIMIT: usize = 0xa8;
+/// 32 KiB, the chunk size the loader was compiled with.
+const CHUNK_COMPARE_32K: u32 = 0xe358_0902;
+const CHUNK_LIMIT_32K: u32 = 0x23a0_8902;
+/// 16 KiB.
+const CHUNK_COMPARE_16K: u32 = 0xe358_0901;
+const CHUNK_LIMIT_16K: u32 = 0x23a0_8901;
 pub fn package(
     api: &Exr,
     header: &Packaging,
