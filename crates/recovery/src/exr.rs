@@ -40,12 +40,33 @@ pub fn stage(api: &Exr, ram: &[u8]) -> Result<Vec<u8>> {
     {
         image::put(&mut bytes, loader.config + i * 4, value)?;
     }
+    // The loader refuses a file whose size differs from the length it was
+    // given. The card's file also carries the update namespace, which the
+    // runtime reads from the card and the loader never loads, so the file is
+    // longer than the image: accept a file that is at least that long.
+    require(
+        image::word(&bytes, SIZE_CHECK_BRANCH)? == SIZE_CHECK_EQUAL,
+        "EXR loader size check differs",
+    )?;
+    image::put(
+        &mut bytes,
+        SIZE_CHECK_BRANCH,
+        SIZE_CHECK_AT_LEAST,
+    )?;
     require(
         bytes.len() < 0x10000,
         "EXR first read truncates sizes above 65535",
     )?;
     Ok(bytes)
 }
+
+/// The loader's branch on the file size against the configured length. It
+/// sits in the first stage, which the ROM copies to SRAM.
+const SIZE_CHECK_BRANCH: usize = 0x84;
+/// `beq`: the file size must equal the configured length.
+const SIZE_CHECK_EQUAL: u32 = 0x0a00_0021;
+/// `bhs`: the file size may be greater, which the card's namespace needs.
+const SIZE_CHECK_AT_LEAST: u32 = 0x1a00_0021;
 pub fn package(
     api: &Exr,
     header: &Packaging,
@@ -68,13 +89,17 @@ pub fn package(
         .as_ref()
         .map(|transport| transport.install(api, inverted, plan, &mut ram))
         .transpose()?;
+    // The loader loads the image and enters it; the namespace stays on the card
+    // for the runtime's indexed reader to open. The loader is told the image's
+    // length and checksum, not the file's.
+    let boot = stage(api, &ram)?;
     if let Some(storage) = storage {
         ram.resize((ram.len() + 3) & !3, 0);
         ram.extend_from_slice(&storage);
     }
     let files = vec![
         File::new("ffsys.bin", system)?,
-        File::new("ffboot.bin", stage(api, &ram)?)?,
+        File::new("ffboot.bin", boot)?,
         File::new("ffuser.bin", ram)?,
     ];
     Ok(files)
@@ -102,5 +127,23 @@ mod tests {
         );
         assert!(stage(&api, &[]).is_err());
         assert!(stage(&Exr { read: 0, ..api }, &payload).is_err());
+    }
+    #[test]
+    fn stage_accepts_a_file_longer_than_the_image() {
+        let api = Exr {
+            open: 0x80001a74,
+            read: 0x80001b38,
+            filesystem: 0xfff00000,
+            firmware_transport: None,
+        };
+        let payload = vec![0x35; 70001];
+        let bytes = stage(&api, &payload).unwrap();
+        assert_eq!(
+            image::word(&bytes, SIZE_CHECK_BRANCH).unwrap(),
+            SIZE_CHECK_AT_LEAST
+        );
+        // the loader still reads and checks the image it was given
+        let config = sd_loader::LAYOUT.stage.config;
+        assert_eq!(image::word(&bytes, config + 12).unwrap(), 70001);
     }
 }
