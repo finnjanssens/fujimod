@@ -47,6 +47,10 @@ async fn run() -> Result<(), String> {
     )
     .await
     .map_err(|error| error.to_string())?;
+    // Clear a session left open by an earlier exchange before opening
+    // one; the camera refuses a second session while one is open.
+    let mut connection = connection;
+    println!("reclaimed: {}", connection.reclaim_session().await.map_err(|error| error.to_string())?);
     let mut session = connection
         .begin_session(None)
         .await

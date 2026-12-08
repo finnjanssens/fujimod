@@ -19,6 +19,7 @@ use fujimod_usb::{
             memory::{Address, DebugMemoryLimits, MemoryRange, ReadMemory},
         },
     },
+    trace::Trace,
 };
 use sha2::{Digest, Sha256};
 use std::{num::NonZeroU32, time::Duration};
@@ -81,8 +82,13 @@ async fn run() -> Result<(), String> {
     )
     .await
     .map_err(|error| error.to_string())?;
+    let trace = Trace::new(NonZeroU32::new(512).unwrap(), NonZeroU32::new(1 << 20).unwrap());
+    // Clear a session left open by an earlier exchange before opening
+    // one; the camera refuses a second session while one is open.
+    let mut connection = connection;
+    println!("reclaimed: {}", connection.reclaim_session().await.map_err(|error| error.to_string())?);
     let mut session = connection
-        .begin_session(None)
+        .begin_session(Some(trace.clone()))
         .await
         .map_err(|error| error.to_string())?;
     // Close the session even when the read fails: the camera refuses a second
@@ -90,7 +96,15 @@ async fn run() -> Result<(), String> {
     // until it is switched off and on again.
     let result = read(&mut session, address, length).await;
     let _ = session.close().await;
-    let bytes = result?;
+    let bytes = match result {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            // The camera answers a refused command with its own status words;
+            // the trace holds the raw reply the decoder rejected.
+            print_trace(&trace);
+            return Err(error);
+        }
+    };
 
     let digest = hex(&Sha256::digest(&bytes));
     println!("{address:08x} +{length} = sha256 {digest}");
@@ -162,4 +176,25 @@ async fn read(session: &mut Session, address: u32, length: u32) -> Result<Vec<u8
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Print the recorded transfers and protocol exchanges in order.
+fn print_trace(trace: &Trace) {
+    let batch = trace.drain();
+    for event in batch.protocol_events {
+        println!(
+            "protocol seq {} command {:#010x}: {}",
+            event.sequence,
+            event.command,
+            hex(event.action.data())
+        );
+    }
+    for event in batch.events {
+        println!(
+            "transfer {} endpoint {:?}: {}",
+            event.transfer,
+            event.endpoint,
+            hex(event.action.data())
+        );
+    }
 }
