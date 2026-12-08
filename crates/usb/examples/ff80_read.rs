@@ -3,6 +3,9 @@
 //! The camera must already be in service mode: hold the shutter and the
 //! selector's up direction while switching it on, with the cable connected.
 //!
+//! The EXR Processor service refuses a debug read while its USB debug flag is
+//! clear, so the flag is set for the duration of the read and restored after.
+//!
 //! usage: ff80_read ADDRESS LENGTH [OUTPUT]
 //!
 //! ADDRESS and LENGTH are decimal. OUTPUT receives the bytes; without it the
@@ -11,7 +14,10 @@ use fujimod_usb::{
     connection::{Connection, DeviceFilter, TransferOptions},
     ff80::{
         Session,
-        commands::memory::{Address, DebugMemoryLimits, MemoryRange, ReadMemory},
+        commands::{
+            configuration::{ConfigurationLocation, ConfigurationView, ReadConfiguration, WriteConfiguration},
+            memory::{Address, DebugMemoryLimits, MemoryRange, ReadMemory},
+        },
     },
 };
 use sha2::{Digest, Sha256};
@@ -21,6 +27,9 @@ use std::{num::NonZeroU32, time::Duration};
 /// session reports the packet size the camera advertises, and a read longer
 /// than that is refused.
 const CHUNK: u32 = 256;
+
+/// The configuration byte that enables the USB debug service.
+const USB_DEBUG: u32 = 0xf7;
 
 fn main() -> Result<(), String> {
     futures_lite::future::block_on(run())
@@ -44,6 +53,16 @@ async fn run() -> Result<(), String> {
     let devices = fujimod_usb::connection::discover(DeviceFilter::Fujifilm)
         .await
         .map_err(|error| error.to_string())?;
+    for device in &devices {
+        println!(
+            "device {:04x}:{:04x} bus {} address {} product {:?}",
+            device.vendor_id(),
+            device.product_id(),
+            device.bus_id(),
+            device.device_address(),
+            device.product_string()
+        );
+    }
     let device = devices
         .into_iter()
         .find(|device| device.product_id() == 0xff80)
@@ -82,11 +101,33 @@ async fn run() -> Result<(), String> {
     Ok(())
 }
 
-async fn read(
-    session: &mut Session,
-    address: u32,
-    length: u32,
-) -> Result<Vec<u8>, String> {
+/// The USB debug flag, in the RAM view of the configuration.
+fn flag_location() -> ConfigurationLocation {
+    ConfigurationLocation {
+        view: ConfigurationView::Ram,
+        page: 0,
+        offset: USB_DEBUG,
+    }
+}
+
+async fn read(session: &mut Session, address: u32, length: u32) -> Result<Vec<u8>, String> {
+    let limit = NonZeroU32::new(u32::MAX).unwrap();
+    let previous = session
+        .read_configuration(ReadConfiguration::new(flag_location(), NonZeroU32::new(1).unwrap(), limit).map_err(|error| error.to_string())?)
+        .await
+        .map_err(|error| error.to_string())?;
+    let previous = previous.first().copied().unwrap_or(0);
+    println!("usb debug flag was {previous}");
+    if previous != 1 {
+        session
+            .write_configuration(
+                WriteConfiguration::new(flag_location(), vec![1], limit)
+                    .map_err(|error| error.to_string())?,
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+
     let limits = DebugMemoryLimits {
         read: NonZeroU32::new(u32::MAX).unwrap(),
         write: NonZeroU32::new(u32::MAX).unwrap(),
@@ -106,6 +147,15 @@ async fn read(
         bytes.extend_from_slice(&reply);
         done += chunk as u32;
         println!("read {done} of {length} bytes");
+    }
+
+    if previous != 1 {
+        let _ = session
+            .write_configuration(
+                WriteConfiguration::new(flag_location(), vec![previous], limit)
+                    .map_err(|error| error.to_string())?,
+            )
+            .await;
     }
     Ok(bytes)
 }
