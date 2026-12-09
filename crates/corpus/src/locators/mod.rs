@@ -27,7 +27,10 @@ pub struct StateRegion {
 /// from retained pointers: those may address ROM that cannot be read after boot.
 pub fn boot_rom(processor: &str) -> Result<StateRegion, String> {
     match processor {
-        "exr2" => Ok(StateRegion {
+        // The EXR Processor and EXR Processor Pro boot ROM sits at the same
+        // window as the EXR II one and is the same size; the recovery layer
+        // records that window for both generations.
+        "exr" | "exr2" | "exrpro" => Ok(StateRegion {
             name: "boot-rom".into(),
             address: 0x8000_0000,
             size: 0x4000,
@@ -55,12 +58,19 @@ mod tests {
             (rom.address, rom.size, rom.constant),
             (0x80000000, 16384, true)
         );
+        for generation in ["exr", "exrpro"] {
+            let rom = boot_rom(generation).unwrap();
+            assert_eq!(
+                (rom.address, rom.size, rom.constant),
+                (0x80000000, 16384, true)
+            );
+        }
         let rom = boot_rom("xp5").unwrap();
         assert_eq!(
             (rom.address, rom.size, rom.constant),
             (0xFFC00000, 262144, false)
         );
-        for generation in ["exr", "exrpro", "xpp", "xp4", "unknown"] {
+        for generation in ["xpp", "xp4", "unknown"] {
             assert!(boot_rom(generation).is_err());
         }
     }
