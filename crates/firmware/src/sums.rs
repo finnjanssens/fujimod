@@ -1,15 +1,16 @@
-//! Type-6 update integrity words.
+//! Type-4 and type-6 update integrity words.
 //!
 //! Each stored word is the 32-bit complement of a byte sum over one region of
-//! the update. The regions come from the type-6 inner header, so no camera
+//! the update. The regions come from the container's own header, so no camera
 //! model is built in. Offsets below are DAT offsets. "Decoded" sums add each
 //! byte XOR 0xff; "raw" sums add the bytes as stored. Verified against the
 //! official X100V 3.01, X-E4 2.01, X-T3 5.11, X-T30 2.01 and X-T4 2.12
 //! updates: every stored word matches and a reseal of each unmodified file is
-//! byte-identical. A sum matching does not authenticate a file or show that a
-//! camera accepts it.
+//! byte-identical. The same scheme holds for the type-4 containers of the
+//! official X10 2.01, X-S1 1.02 and XF1 1.01 updates, over one region. A sum
+//! matching does not authenticate a file or show that a camera accepts it.
 
-use crate::{Result, extent, header_value, word};
+use crate::{Error, Result, extent, header_value, word};
 
 /// DAT offset of the type-6 inner header (after the 532-byte outer header).
 const INNER: usize = 0x214;
@@ -110,4 +111,74 @@ pub fn reseal_update_sums(source: &mut [u8]) -> Result<Vec<UpdateSum>> {
         source[sum.stored_at..sum.stored_at + 4].copy_from_slice(&sum.computed.to_le_bytes());
     }
     Ok(sums)
+}
+
+/// The type-4 container's single integrity word, at DAT offset 0x20c.
+pub const TYPE4_SUM_WORD: usize = 0x20c;
+/// The type-4 payload's start, at DAT offset 0x25c.
+pub const TYPE4_PAYLOAD: usize = 0x25c;
+/// The type-4 header word holding the payload's end, at DAT offset 0x240.
+pub const TYPE4_PAYLOAD_END: usize = 0x240;
+
+/// The type-4 integrity word: the 32-bit complement of a byte sum over the
+/// payload and the tail record, with each byte taken XOR 0xff.
+///
+/// The extent runs from the payload's start to the tail record's end, which is
+/// the payload's end plus the header's own size, so its length is the
+/// payload's end. The trailing entry list and the header itself are outside
+/// it. The payload is stored inverted, so the sum is over the bytes as they
+/// decode, not as they are stored.
+///
+/// Verified against the official X10 2.01, X-S1 1.02 and XF1 1.01 updates:
+/// every stored word matches, and a reseal of each unmodified file is
+/// byte-identical. A sum matching does not authenticate a file or show that a
+/// camera accepts it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Type4Sum {
+    /// DAT offset of the stored word.
+    pub stored_at: usize,
+    /// DAT offset and size of the summed region.
+    pub start: usize,
+    pub size: usize,
+    /// The stored word.
+    pub stored: u32,
+    /// The value the region sums to.
+    pub computed: u32,
+}
+
+impl Type4Sum {
+    pub fn matches(&self) -> bool {
+        self.stored == self.computed
+    }
+}
+
+/// Read the type-4 integrity word and recompute it from the update bytes.
+pub fn type4_sum(source: &[u8]) -> Result<Type4Sum> {
+    header_value(0, "update type", word(source, 0)?.into(), 4)?;
+    let payload_end = word(source, TYPE4_PAYLOAD_END)? as usize;
+    let end = payload_end
+        .checked_add(TYPE4_PAYLOAD)
+        .ok_or(Error::Overflow {
+            offset: TYPE4_PAYLOAD_END as u64,
+            size: TYPE4_PAYLOAD as u64,
+        })?;
+    let region = extent(source, TYPE4_PAYLOAD as u64, (end - TYPE4_PAYLOAD) as u64)?;
+    let sum = region.iter().fold(0u32, |sum, &byte| {
+        sum.wrapping_add(u32::from(byte ^ 0xff))
+    });
+    Ok(Type4Sum {
+        stored_at: TYPE4_SUM_WORD,
+        start: TYPE4_PAYLOAD,
+        size: end - TYPE4_PAYLOAD,
+        stored: word(source, TYPE4_SUM_WORD)?,
+        computed: !sum,
+    })
+}
+
+/// Rewrite the type-4 integrity word from the current update bytes. The
+/// stored word lies outside the summed region, so one pass is final.
+pub fn reseal_type4_sum(source: &mut [u8]) -> Result<Type4Sum> {
+    let sum = type4_sum(source)?;
+    source[sum.stored_at..sum.stored_at + 4].copy_from_slice(&sum.computed.to_le_bytes());
+    Ok(sum)
 }

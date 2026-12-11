@@ -15,6 +15,10 @@ doctest = false
 name = "fujimod-decompress"
 path = "src/bin/decompress.rs"
 
+[[bin]]
+name = "fujimod-update-sum"
+path = "src/bin/update_sum.rs"
+
 [dependencies]
 sha2 = "0.11"
 thiserror.workspace = true

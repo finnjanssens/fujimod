@@ -372,6 +372,60 @@ fn update_sums_reject_other_types_and_truncated_regions() {
     data.truncate(0x274 + 0x7f);
     assert!(matches!(update_sums(&data), Err(Error::Extent { .. })));
 }
+
+/// A type-4 container: a 0x25c header, a 0x40-byte payload and its tail.
+fn type4_sum_fixture() -> Vec<u8> {
+    let mut data = vec![0; 0x25c + 0x40];
+    put(&mut data, 0, &[4]);
+    put(&mut data, 0x240, &[0x40]); // the payload's end
+    put(&mut data, 0x25c, &[1, 2, 3, 4]);
+    data
+}
+
+#[test]
+fn type4_sum_complements_a_decoded_byte_sum_over_the_payload_and_tail() {
+    let mut data = type4_sum_fixture();
+    let sum = type4_sum(&data).unwrap();
+    // The region's bytes are stored inverted, so each adds 0xff: the four
+    // payload bytes add 0xfe, 0xfd, 0xfc and 0xfb, and the 0x3c zero bytes
+    // add 0xff each.
+    assert_eq!(sum.start, 0x25c);
+    assert_eq!(sum.size, 0x40);
+    assert_eq!(sum.computed, !((0xfe + 0xfd + 0xfc + 0xfb) + 0xff * 0x3c));
+    assert!(!sum.matches());
+    reseal_type4_sum(&mut data).unwrap();
+    assert!(type4_sum(&data).unwrap().matches());
+    let sealed = data.clone();
+    reseal_type4_sum(&mut data).unwrap();
+    assert_eq!(data, sealed);
+}
+
+#[test]
+fn type4_sum_ignores_the_header_and_the_trailing_entry_list() {
+    let mut data = type4_sum_fixture();
+    reseal_type4_sum(&mut data).unwrap();
+    let sealed = data.clone();
+    // The stored word itself, the version words and the trailing list are all
+    // outside the summed region.
+    put(&mut data, 0x204, &[2, 2]);
+    put(&mut data, 0x20c, &[0x1234_5678]);
+    data.extend_from_slice(&[1, 2, 3, 4]);
+    assert_eq!(
+        type4_sum(&data).unwrap().computed,
+        type4_sum(&sealed).unwrap().computed
+    );
+}
+
+#[test]
+fn type4_sum_rejects_other_types_and_truncated_regions() {
+    let mut data = type4_sum_fixture();
+    put(&mut data, 0, &[6]);
+    assert!(matches!(type4_sum(&data), Err(Error::HeaderValue { .. })));
+    let mut data = type4_sum_fixture();
+    data.truncate(0x25c + 0x3f);
+    assert!(matches!(type4_sum(&data), Err(Error::Extent { .. })));
+}
+
 #[test]
 fn type_six_payload_follows_the_setup_envelope_when_present() {
     let mut data = vec![0; 0x300];
